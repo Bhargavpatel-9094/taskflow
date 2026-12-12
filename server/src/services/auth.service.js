@@ -53,7 +53,7 @@ async function socialLogin(provider, profile) {
   return user;
 }
 
-const googleLogin = async (credential) => socialLogin('google', await social.verifyGoogle(credential));
+const googleLogin = async (idToken) => socialLogin('google', await social.verifyGoogle(idToken));
 const facebookLogin = async (accessToken) =>
   socialLogin('facebook', await social.verifyFacebook(accessToken));
 

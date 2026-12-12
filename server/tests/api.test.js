@@ -75,10 +75,11 @@ describe('Auth', () => {
       name: 'Alice G',
       avatar: 'https://example.com/a.png',
     });
-    const res = await request(app).post('/api/auth/google').send({ credential: 'fake-google-id-token' });
+    const res = await request(app).post('/api/auth/google').send({ idToken: 'fake-firebase-id-token' });
     expect(res.status).toBe(200);
     expect(res.body.data.user.email).toBe('alice@x.dev');
     expect(res.body.data.user.providers).toEqual(expect.arrayContaining(['local', 'google']));
+    expect(spy).toHaveBeenCalledWith('fake-firebase-id-token');
     spy.mockRestore();
   });
 

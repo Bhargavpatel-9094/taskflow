@@ -11,7 +11,7 @@ It is built like a production app rather than a CRUD demo. The backend is layere
 | Requirement | Where |
 |---|---|
 | Email/password auth with bcrypt (cost 12) | `server/src/models/User.js`, `services/auth.service.js` |
-| Google Authentication (ID token verified server-side) | `services/social.service.js`, `client/src/components/auth/SocialButtons.jsx` |
+| Google Authentication through Firebase Authentication (Firebase ID token verified server-side) | `services/social.service.js`, `client/src/components/auth/SocialButtons.jsx` |
 | Facebook Authentication (token checked against App ID via Graph `debug_token`) | same as above |
 | JWT access + refresh tokens, protected routes | `utils/tokens.js`, `middleware/auth.js`, `client/src/components/layout/guards.jsx` |
 | Roles: Admin / Manager / Member, enforced on the backend | `middleware/auth.js` (`authorize`), `services/access.service.js` |
@@ -79,10 +79,10 @@ Status codes: `200/201` success · `400` malformed input · `401` not authentica
 
 ### Authentication flow
 
-1. Login, register, Google or Facebook returns a **15-minute access JWT** and a **7-day refresh JWT**. Both are set as **httpOnly, SameSite=Lax** cookies (`Secure` in production). The refresh cookie is scoped to `/api/auth`. Nothing is written to `localStorage`.
+1. Login, register, Google or Facebook returns a **15-minute access JWT** and a **7-day refresh JWT**. Both are set as **httpOnly, SameSite=Lax** cookies (`Secure` in production). The refresh cookie is scoped to `/api/auth`. Google redirect state uses session-scoped Firebase persistence and is cleared after the ID token is exchanged; TaskFlow session tokens are never written to browser storage.
 2. Every protected request reads the access cookie (or an `Authorization: Bearer` header for API clients). The middleware then **reloads the user from the database**, so a role change or deactivation takes effect immediately.
 3. When an access token expires, the axios interceptor calls `POST /api/auth/refresh` once, shared by any requests running at the same time, and retries the original request. Refresh tokens carry a `tokenVersion`. Logout, a password change, a role change or deactivation increments it, which revokes every outstanding refresh token.
-4. **Google:** the browser gets a signed ID token from Google Identity Services. The API checks it with `google-auth-library`: the signature, expiry, `aud === GOOGLE_CLIENT_ID` and that the email is verified.
+4. **Google:** Firebase Authentication redirects the user to Google and returns to the app. The browser sends the Firebase ID token to the API, which verifies its signature, expiry, project audience and Google sign-in provider with Firebase Admin, and requires a verified email.
 5. **Facebook:** the browser gets a user access token from the FB JS SDK. The API calls Graph `debug_token` with the app token to confirm the token is valid **and was issued for our App ID**, then reads `/me` for the profile. This stops tokens issued to other apps from being replayed against TaskFlow.
 6. Social accounts are matched by provider id first. If there is no match, they are linked to an existing account with the same email, or a new Member account is created. Social-only users can set a password later from their Profile.
 
@@ -126,7 +126,7 @@ Todo ─► In Progress ─► Review ─► Completed
 
 All routes are prefixed with `/api`. 🔒 means authentication is required.
 
-**Auth:** `POST /auth/register` · `POST /auth/login` · `POST /auth/google` `{credential}` · `POST /auth/facebook` `{accessToken}` · `POST /auth/refresh` · `POST /auth/logout` · 🔒`GET /auth/me` · 🔒`PUT /auth/profile` · `GET /auth/providers` (public social config, no secrets)
+**Auth:** `POST /auth/register` · `POST /auth/login` · `POST /auth/google` `{idToken}` (Firebase ID token) · `POST /auth/facebook` `{accessToken}` · `POST /auth/refresh` · `POST /auth/logout` · 🔒`GET /auth/me` · 🔒`PUT /auth/profile` · `GET /auth/providers` (public social config, no secrets)
 
 **Projects 🔒:** `POST /projects` · `GET /projects?search=&status=&sort=updatedAt|createdAt|name|dueDate|status&order=&page=&limit=` · `GET /projects/:id` · `PUT /projects/:id` · `DELETE /projects/:id`
 
@@ -183,11 +183,15 @@ npm run dev:server           # API on http://localhost:5000/api
 npm run dev:client           # App on http://localhost:5173 (proxies /api and /socket.io)
 ```
 
-### 4. Enable Google sign-in
+### 4. Enable Google sign-in with Firebase
 
-1. Go to Google Cloud Console → APIs & Services → Credentials → **Create OAuth client ID** → *Web application*.
-2. Under **Authorized JavaScript origins** add `http://localhost:5173` (and your production origin).
-3. Put the client ID in `server/.env` as `GOOGLE_CLIENT_ID=...` and restart the API. The button turns on automatically, because the client reads the ID from `GET /api/auth/providers`.
+1. In the [Firebase Console](https://console.firebase.google.com/), create or select a project and register a **Web app** under Project settings → General.
+2. In Authentication → Sign-in method, enable **Google** and choose a support email.
+3. In Authentication → Settings → Authorized domains, add `localhost` for local development and your production domain when deploying.
+4. Copy the Web app's `apiKey`, `authDomain`, `projectId`, and `appId` into `server/.env` as `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID`. These web configuration values are public; the API serves them to the client from `GET /api/auth/providers`.
+5. Restart the API. The Google button activates when the Firebase web configuration is complete. The API verifies Firebase ID tokens against `FIREBASE_PROJECT_ID`; no service-account private key is needed for this token verification flow.
+
+For browsers that block cross-site redirect storage on a production custom domain, configure a Firebase-supported custom auth domain, set `FIREBASE_AUTH_DOMAIN` to that domain, and add it to Firebase Authentication's authorized domains.
 
 ### 5. Enable Facebook sign-in
 

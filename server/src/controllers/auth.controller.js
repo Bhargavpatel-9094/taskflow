@@ -24,7 +24,7 @@ const login = asyncHandler(async (req, res) => {
 });
 
 const google = asyncHandler(async (req, res) => {
-  const user = await authService.googleLogin(req.validated.body.credential);
+  const user = await authService.googleLogin(req.validated.body.idToken);
   return respondWithSession(res, user);
 });
 
@@ -75,8 +75,15 @@ const logout = asyncHandler(async (req, res) => {
 /** Public config the frontend needs to render social buttons (no secrets). */
 const providers = (_req, res) => {
   const env = require('../config/env');
+  const firebaseConfig = {
+    apiKey: env.firebase.apiKey,
+    authDomain: env.firebase.authDomain,
+    projectId: env.firebase.projectId,
+    appId: env.firebase.appId,
+  };
+  const firebaseConfigured = Object.values(firebaseConfig).every(Boolean);
   return sendSuccess(res, {
-    google: { enabled: Boolean(env.google.clientId), clientId: env.google.clientId || null },
+    google: { enabled: firebaseConfigured, firebaseConfig: firebaseConfigured ? firebaseConfig : null },
     facebook: { enabled: Boolean(env.facebook.appId && env.facebook.appSecret), appId: env.facebook.appId || null },
   });
 };

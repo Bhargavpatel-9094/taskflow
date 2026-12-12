@@ -3,6 +3,10 @@
  * and the task workflow / completion business rules.
  */
 process.env.NODE_ENV = 'test';
+process.env.FIREBASE_API_KEY = '';
+process.env.FIREBASE_AUTH_DOMAIN = '';
+process.env.FIREBASE_PROJECT_ID = '';
+process.env.FIREBASE_APP_ID = '';
 const request = require('supertest');
 const mongoose = require('mongoose');
 const app = require('../src/app');
@@ -17,6 +21,7 @@ describe('HTTP layer (no DB)', () => {
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ success: true, data: { status: 'ok' } });
+    expect(res.headers['cross-origin-opener-policy']).toBe('same-origin-allow-popups');
   });
 
   it('rejects protected routes without a token with 401 + JSON error', async () => {
@@ -37,6 +42,19 @@ describe('HTTP layer (no DB)', () => {
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
     const fields = res.body.error.details.map((d) => d.field);
     expect(fields).toEqual(expect.arrayContaining(['name', 'email', 'password']));
+  });
+
+  it('requires a Firebase ID token for Google sign-in', async () => {
+    const res = await request(app).post('/api/auth/google').send({ idToken: 'short' });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(res.body.error.details[0].field).toBe('idToken');
+  });
+
+  it('does not expose Google sign-in until Firebase is configured', async () => {
+    const res = await request(app).get('/api/auth/providers');
+    expect(res.status).toBe(200);
+    expect(res.body.data.google).toEqual({ enabled: false, firebaseConfig: null });
   });
 
   it('handles malformed JSON with 400', async () => {

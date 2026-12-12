@@ -1,30 +1,39 @@
-const { OAuth2Client } = require('google-auth-library');
+const { getApps, initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 const env = require('../config/env');
 const ApiError = require('../utils/ApiError');
 
 const GRAPH = 'https://graph.facebook.com/v19.0';
-let googleClient;
+const FIREBASE_APP_NAME = 'taskflow-google-auth';
 
 /**
- * Verify a Google Identity Services ID token (JWT) server-side.
- * Checks signature, expiry and that the audience is OUR client id.
+ * Verify a Firebase ID token and ensure it was issued by the Google provider.
  */
-async function verifyGoogle(credential) {
-  if (!env.google.clientId) throw new ApiError(503, 'Google login is not configured', 'NOT_CONFIGURED');
-  googleClient = googleClient || new OAuth2Client(env.google.clientId);
+async function verifyGoogle(idToken) {
+  if (!env.firebase.projectId) {
+    throw new ApiError(503, 'Firebase Google sign-in is not configured', 'NOT_CONFIGURED');
+  }
+
+  const app = getApps().find((existing) => existing.name === FIREBASE_APP_NAME)
+    || initializeApp({ projectId: env.firebase.projectId }, FIREBASE_APP_NAME);
+  const auth = getAuth(app);
   let payload;
   try {
-    const ticket = await googleClient.verifyIdToken({ idToken: credential, audience: env.google.clientId });
-    payload = ticket.getPayload();
-  } catch {
+    payload = await auth.verifyIdToken(idToken);
+  } catch (error) {
+    if (error.code?.startsWith('auth/')) throw ApiError.unauthorized('Google authentication failed');
+    throw error;
+  }
+
+  if (!payload?.uid || payload.firebase?.sign_in_provider !== 'google.com') {
     throw ApiError.unauthorized('Google authentication failed');
   }
-  if (!payload?.email || !payload.email_verified) {
+  if (!payload.email || payload.email_verified !== true) {
     throw ApiError.unauthorized('Your Google account email is not verified');
   }
   return {
-    providerId: payload.sub,
-    email: payload.email,
+    providerId: payload.uid,
+    email: payload.email.toLowerCase(),
     name: payload.name || payload.email.split('@')[0],
     avatar: payload.picture || '',
   };

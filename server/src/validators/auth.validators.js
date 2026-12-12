@@ -20,7 +20,7 @@ const login = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
-const google = z.object({ credential: z.string().min(10, 'Google credential is required') });
+const google = z.object({ idToken: z.string().min(10, 'Firebase ID token is required') });
 const facebook = z.object({ accessToken: z.string().min(10, 'Facebook access token is required') });
 
 const profile = z

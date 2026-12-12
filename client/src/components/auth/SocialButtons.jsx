@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { authApi } from '../../api/endpoints';
 import { parseApiError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { signInWithGoogle } from '../../firebase';
 
 const loadScript = (src, id) =>
   new Promise((resolve, reject) => {
@@ -17,15 +18,9 @@ const loadScript = (src, id) =>
     document.head.appendChild(s);
   });
 
-/**
- * "Continue with Google" uses Google Identity Services: Google returns a signed ID token
- * which the API verifies. "Continue with Facebook" uses the FB JS SDK to obtain a user
- * access token which the API validates against our App ID via the Graph API.
- */
 export default function SocialButtons({ onSuccess }) {
   const { loginWithGoogle, loginWithFacebook } = useAuth();
   const toast = useToast();
-  const googleRef = useRef(null);
   const [providers, setProviders] = useState(null);
   const [busy, setBusy] = useState(null);
   const [fbReady, setFbReady] = useState(false);
@@ -33,42 +28,6 @@ export default function SocialButtons({ onSuccess }) {
   useEffect(() => {
     authApi.providers().then(setProviders).catch(() => setProviders({ google: {}, facebook: {} }));
   }, []);
-
-  // Google button
-  useEffect(() => {
-    const clientId = providers?.google?.clientId;
-    if (!clientId) return;
-    let cancelled = false;
-    loadScript('https://accounts.google.com/gsi/client', 'google-gsi')
-      .then(() => {
-        if (cancelled || !window.google || !googleRef.current) return;
-        window.google.accounts.id.initialize({
-          client_id: clientId,
-          callback: async ({ credential }) => {
-            setBusy('google');
-            try {
-              await loginWithGoogle(credential);
-              onSuccess?.();
-            } catch (err) {
-              toast.error(parseApiError(err).message);
-            } finally {
-              setBusy(null);
-            }
-          },
-        });
-        window.google.accounts.id.renderButton(googleRef.current, {
-          theme: 'outline',
-          size: 'large',
-          text: 'continue_with',
-          shape: 'rectangular',
-          width: Math.min(googleRef.current.offsetWidth || 360, 400),
-        });
-      })
-      .catch(() => toast.error('Could not load Google sign-in'));
-    return () => {
-      cancelled = true;
-    };
-  }, [providers, loginWithGoogle, onSuccess, toast]);
 
   // Facebook SDK
   useEffect(() => {
@@ -83,6 +42,25 @@ export default function SocialButtons({ onSuccess }) {
     );
     if (window.FB) window.fbAsyncInit();
   }, [providers, toast]);
+
+  const handleGoogle = async () => {
+    setBusy('google');
+    try {
+      const idToken = await signInWithGoogle(providers.google.firebaseConfig);
+      if (idToken) {
+        await loginWithGoogle(idToken);
+        onSuccess?.();
+      }
+    } catch (err) {
+      if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+        toast.info('Google sign-in was cancelled');
+      } else {
+        toast.error(parseApiError(err).message);
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const handleFacebook = () => {
     if (!window.FB) return;
@@ -103,18 +81,20 @@ export default function SocialButtons({ onSuccess }) {
     );
   };
 
-  const googleEnabled = Boolean(providers?.google?.enabled);
+  const googleEnabled = Boolean(providers?.google?.enabled && providers.google.firebaseConfig);
   const facebookEnabled = Boolean(providers?.facebook?.enabled);
 
   return (
     <div className="social-buttons">
-      {googleEnabled ? (
-        <div className={`google-slot ${busy === 'google' ? 'is-busy' : ''}`} ref={googleRef} />
-      ) : (
-        <button type="button" className="btn btn-social btn-google" disabled title="Set GOOGLE_CLIENT_ID on the API to enable">
-          <GoogleIcon /> Continue with Google
-        </button>
-      )}
+      <button
+        type="button"
+        className="btn btn-social btn-google"
+        onClick={handleGoogle}
+        disabled={!googleEnabled || busy === 'google'}
+        title={googleEnabled ? undefined : 'Configure Firebase Google sign-in on the API to enable'}
+      >
+        <GoogleIcon /> {busy === 'google' ? 'Signing in…' : 'Continue with Google'}
+      </button>
       <button
         type="button"
         className="btn btn-social btn-facebook"
@@ -125,7 +105,7 @@ export default function SocialButtons({ onSuccess }) {
         <FacebookIcon /> {busy === 'facebook' ? 'Signing in…' : 'Continue with Facebook'}
       </button>
       {providers && (!googleEnabled || !facebookEnabled) && (
-        <p className="field-hint center">Social sign-in buttons activate once their keys are configured on the server.</p>
+        <p className="field-hint center">Social sign-in buttons activate once their provider settings are configured on the server.</p>
       )}
     </div>
   );
